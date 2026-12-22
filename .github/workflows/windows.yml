@@ -1,0 +1,36 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: python -m pip install --target .buildtools -r requirements.txt pyinstaller==6.22.3
+      - name: Test
+        run: |
+          $env:PYTHONPATH = "$PWD\.buildtools"
+          foreach ($test in Get-ChildItem -Path smoke_test.py,test_*.py) {
+            python $test.FullName
+            if ($LASTEXITCODE) { throw $test.Name }
+          }
+      - name: Build
+        run: .\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LifeOS-Windows-x64
+          path: |
+            dist/LifeOS-v0.6.exe
+            使用说明.md
+            LICENSE
+            .buildtools/pystray-*.dist-info/COPYING*
+          include-hidden-files: true
+          if-no-files-found: error

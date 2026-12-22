@@ -4,6 +4,10 @@ LifeOS 是一款 Windows 桌面应用。用月历安排任务，选一件事开�
 
 ![橘猫、银渐层、黑猫和奶牛猫的像素预览](cats.png)
 
+[下载 Windows x64 便携版](https://github.com/xiangmu-dev/lifeOS/releases/latest) · [使用说明](使用说明.md) · [自动构建](https://github.com/xiangmu-dev/lifeOS/actions/workflows/windows.yml) · [MIT 许可证](LICENSE)
+
+![LifeOS 主窗口，左侧显示示例任务，右侧为月历](preview.png)
+
 ## 第一次使用
 
 1. 如果拿到的是 V0.6 便携包，请解压后运行 `LifeOS-v0.6.exe`。从 GitHub 下载的源码包请按下方步骤运行。
