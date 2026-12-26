@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
-if exist "%~dp0dist\LifeOS-v0.6.exe" (
-  start "" "%~dp0dist\LifeOS-v0.6.exe"
+if exist "%~dp0dist\LifeOS-v0.8.1.exe" (
+  start "" "%~dp0dist\LifeOS-v0.8.1.exe"
   exit /b
 )
 set "PYTHONPATH=%~dp0.buildtools;%PYTHONPATH%"

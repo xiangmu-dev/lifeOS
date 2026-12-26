@@ -2,6 +2,7 @@ import json
 from studio import bond
 import random
 from datetime import date
+from adventure import choose, outfit, prepare, reward_task
 
 SHOP = {'猫粮':4, '逗猫棒':6, '药品':8}
 
@@ -9,6 +10,7 @@ SHOP = {'猫粮':4, '逗猫棒':6, '药品':8}
 class Cat:
     def __init__(self, db):
         self.db = db
+        self.last_reward = None
         db.executescript("""
         CREATE TABLE IF NOT EXISTS kitten(id INTEGER PRIMARY KEY, data TEXT);
         CREATE TABLE IF NOT EXISTS paid(task INTEGER, day TEXT, PRIMARY KEY(task,day));
@@ -31,6 +33,8 @@ class Cat:
                 p = dict(coins=8,sound=True,猫粮=2,逗猫棒=0,药品=0)
                 self.adopt(p,day)
             elif day<=p['day'] or p['dead']:
+                if prepare(p, today):
+                    self.save(p)
                 return p
             else:
                 p['day'] = day
@@ -45,6 +49,7 @@ class Cat:
                     p['coins'] += 2*(event==1)
                     p['猫粮'] += event==2
                     p['xp'] += 2*(event==3)
+            prepare(p, today)
             self.save(p)
             return p
 
@@ -52,23 +57,55 @@ class Cat:
     def adopt(p,day):
         p.update(bond=0,day=day,fed=day,played='',sick=False,dead=False,xp=0,event='小橘到家啦，今天已吃饱。')
 
+    def quests(self, day):
+        if day != str(date.today()):
+            return []
+        daily = self.advance(date.today())['daily']
+        if daily['day'] != day:
+            return []
+        # Negative keys share the existing task ledger without colliding with AUTOINCREMENT.
+        done = dict(self.db.execute('SELECT task,done FROM state WHERE day=? AND task<0', (day,)))
+        return [dict(id=-i, title=q, completed=done.get(-i, 0))
+                for i, q in enumerate(daily['quests'], 1)]
+
+    def pick(self, day, key):
+        p = self.advance(date.today())
+        if day != str(date.today()):
+            return '卡包已过期，请打开今天的卡包'
+        with self.db:
+            msg = choose(p, day, key)
+            self.save(p)
+        return msg
+
+    def equip(self, key):
+        p = self.advance(date.today())
+        with self.db:
+            msg = outfit(p, key)
+            self.save(p)
+        return msg
+
     def toggle(self,key,day,done):
+        self.last_reward = None
         today = date.today()
-        self.advance(today)
+        p = self.advance(today)
         if day>str(today):
             return '未来任务到当天才能完成'
+        if key < 0 and (day != str(today) or not -len(p['daily']['quests']) <= key < 0):
+            return '委托已过期，请查看今天的任务'
+        if day == str(today) and p['daily']['day'] != day:
+            return '系统日期早于存档日期，请检查电脑时间'
         with self.db:
             self.db.execute('INSERT OR IGNORE INTO state(task,day) VALUES (?,?)',(key,day))
             self.db.execute('UPDATE state SET done=? WHERE task=? AND day=?',(done,key,day))
             if done and day==str(today):
                 if self.db.execute('INSERT OR IGNORE INTO paid VALUES (?,?)',(key,day)).rowcount:
                     p = self.read()
-                    p['coins'] += 5
+                    reward = reward_task(p, key < 0)
                     if not p['dead']:
-                        p['xp'] += 3
                         bond(p,1)
                     self.save(p)
-                    return '任务完成！鱼币 +5'+('，经验 +3' if not p['dead'] else '')
+                    self.last_reward = reward
+                    return reward.message()
         return '仅当天首次完成发放奖励' if done else '已撤销完成，奖励不会重复发放'
 
     def act(self,action):
@@ -80,7 +117,7 @@ class Cat:
             elif p['dead']:
                 if action!='重新领养':
                     return '请先重新领养'
-                self.adopt(p,day)
+                self.adopt(p,str(date.today()))
             elif action in SHOP:
                 if p['coins']<SHOP[action]:
                     return '鱼币不足，试试完成今天的任务'

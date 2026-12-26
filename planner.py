@@ -47,6 +47,7 @@ class Planner:
     def open(self):
         self.page.grid_remove()
         self.diary.grid()
+        self.app.play_sound('page')
         self.app.body.focus_set()
 
     def hide(self):
@@ -92,6 +93,8 @@ class Planner:
 
 def profile(app,first=False):
     p=app.cat.read()
+    if not first and not p['dead']:
+        app.play_sound('pet')
     w=tk.Toplevel(app.root,bg=PAPER,padx=22,pady=18)
     w.title('欢迎使用 LifeOS' if first else '猫咪档案')
     w.transient(app.root)
@@ -100,13 +103,14 @@ def profile(app,first=False):
         tk.Label(w,text=text,bg=PAPER,fg=GREEN,font=('Microsoft YaHei UI',size),justify='left').pack(pady=5)
     line('欢迎来到 LifeOS · 领养第一只猫' if first else '猫咪档案',16)
     if first:
-        line('① 在月历选择日期，安排任务。点击「打开日记」才会显示正文。\n② 完成今日任务赚鱼币，右键桌宠喂饭。连续 7 天未喂会离世。\n③ 在「专注」设置分钟数。关闭主窗口默认进入托盘。',10)
+        line('① 先开海克斯卡包，再做每日委托，或在月历安排自己的任务。\n② 完成今日任务让猫咪攻击 Boss，赚鱼币后去「冒险与装备」换装。\n③ 右键桌宠喂饭，连续 7 天未喂会离世。关闭主窗口默认进入托盘。',10)
     breed=tk.StringVar(value=p.get('breed','橘猫'))
     row=tk.Frame(w,bg=PAPER)
     row.pack(pady=10)
     for k in BREEDS:
         img=frame(4,'idle',0,-1,False,k)
         b=tk.Radiobutton(row,image=img,compound='top',text=k,variable=breed,value=k,
+                         command=lambda:app.play_sound('pet'),
                          indicatoron=False,selectcolor=GOLD,bg=MINT,relief='flat')
         b.image=img
         b.pack(side='left',padx=3)
@@ -127,6 +131,7 @@ def profile(app,first=False):
         with app.store.db:
             app.cat.save(state)
         app.show_cat()
+        app.play_sound('wake' if first else 'save')
         w.destroy()
     btn(w,'领养并开始使用' if first else '保存档案',finish,GOLD).pack(fill='x',pady=6)
     if first:
@@ -142,4 +147,4 @@ def profile(app,first=False):
 
 
 def about(app):
-    messagebox.showinfo('关于 LifeOS','LifeOS   V0.6.0   ·   Windows\n\n任务、月历、日记与桌宠陪伴。\n点击猫咪头像修改名字，点击顶部日期返回月历。\n\n数据保存在本机 %LOCALAPPDATA%\\LifeOS。\n换电脑时从设置导出数据库，在新电脑导入。\n日记默认隐藏，数据库与备份未加密。',parent=app.root)
+    messagebox.showinfo('关于 LifeOS','LifeOS   V0.8.1   ·   Windows\n\n每日委托与海克斯、每周讨伐、月历和交换日记。\n在「商店与规则」里调整桌宠大小。\n点击猫咪头像修改名字，点击顶部日期返回月历。\n\n数据保存在本机 %LOCALAPPDATA%\\LifeOS。\n换电脑时从设置导出数据库，在新电脑导入。\n日记默认隐藏，数据库与备份未加密。',parent=app.root)

@@ -28,9 +28,10 @@ jobs:
         with:
           name: LifeOS-Windows-x64
           path: |
-            dist/LifeOS-v0.6.exe
+            dist/LifeOS-v0.8.1.exe
             使用说明.md
             LICENSE
             .buildtools/pystray-*.dist-info/COPYING*
+            .buildtools/pillow-*.dist-info/licenses/LICENSE
           include-hidden-files: true
           if-no-files-found: error

@@ -41,18 +41,24 @@ class Studio:
         if p['dead']:
             return
         msg=''
+        cue = None
         if key in BREEDS:
             p['breed']=key
+            cue = 'pet'
         elif key in GEAR:
             owned=p.setdefault('owned',[])
+            cue = 'equip'
             if key not in owned:
                 if p['coins']<GEAR[key]:
+                    self.app.play_sound('error')
                     return self.say('鱼币不足，先完成一些任务吧')
                 owned.append(key)
                 p['coins']-=GEAR[key]
+                cue = 'buy'
             p['gear']='' if p.get('gear')==key else key
         elif key=='摸头':
             bond(p,1)
+            cue = 'pet'
             msg=random.choice(['呼噜呼噜～','再摸一下嘛','你的手好暖呀'] if p['bond']>=40 else ['喵～','你好呀！'])
         elif key=='聊天':
             p['chat']=not p.get('chat',True)
@@ -72,9 +78,12 @@ class Studio:
                 p['猫粮']+=1
                 msg='整理时找到了一袋猫粮！'
             p['discovery']=msg
+            cue = 'play' if key=='一起玩' else 'discover'
         with self.cat.db:
             self.cat.save(p)
         self.app.show_cat(msg)
+        if cue:
+            self.app.play_sound(cue)
         if msg:
             self.say(msg)
         self.refresh()
@@ -84,6 +93,18 @@ class Studio:
             self.info.config(text=msg)
         if not self.deadline:
             self.app.pet.say(msg)
+
+    def focus_tasks(self):
+        day = str(date.today())
+        rows = self.app.store.tasks(day) + self.cat.quests(day)
+        return ['自由专注'] + [r['title'] for r in rows if not r['completed']]
+
+    def refresh_tasks(self):
+        if not self.left and self.panel and self.panel.winfo_exists():
+            tasks = self.focus_tasks()
+            self.task.config(values=tasks)
+            if self.task.get() not in tasks:
+                self.task.current(0)
 
     def refresh(self):
         if not self.panel or not self.panel.winfo_exists():
@@ -106,9 +127,7 @@ class Studio:
     def open(self,index=0):
         from desktop_pet import frame
         if self.panel and self.panel.winfo_exists():
-            if not self.left:
-                self.task.config(values=['自由专注']+[r['title'] for r in self.app.store.tasks(str(date.today())) if not r['completed']])
-                self.task.current(0)
+            self.refresh_tasks()
             self.book.select(index)
             self.panel.lift()
             self.refresh()
@@ -162,7 +181,7 @@ class Studio:
         self.duration.pack(side='left')
         self.duration.bind('<KeyRelease>',lambda e:self.update_clock())
         self.duration.config(command=self.update_clock)
-        tasks=['自由专注']+[r['title'] for r in self.app.store.tasks(str(date.today())) if not r['completed']]
+        tasks=self.focus_tasks()
         self.task=ttk.Combobox(c,values=tasks,state='readonly',width=34)
         self.task.set(getattr(self,'subject',tasks[0]) if self.left else tasks[0])
         self.task.pack(pady=8)
@@ -200,11 +219,13 @@ class Studio:
                 self.left=minutes*60
             self.deadline=time.monotonic()+self.left
             self.app.pet.bubble.withdraw()
+            self.app.play_sound('focus')
         self.update_clock()
 
     def stop(self):
         self.left=0
         self.deadline=None
+        self.refresh_tasks()
         self.update_clock()
 
     def update_clock(self):
@@ -237,7 +258,7 @@ class Studio:
                 self.app.show_cat(msg)
                 self.app.pet.react('stretch')
                 self.say(msg)
-                self.app.root.bell()
+                self.app.play_sound('chime')
                 self.next_chat=now+120
             self.update_clock()
         elif now>=self.next_chat:

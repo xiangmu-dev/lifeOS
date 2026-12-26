@@ -7,13 +7,24 @@ from datetime import datetime
 import random
 import time
 import tkinter as tk
+from adventure_art import PET_PALETTE, dress, equipped
 
 KEY = '#ff00fe'
 PALETTE = dict(k='#48302c',o='#ef953c',c='#ffbd64',b='#ba5528',
                w='#fff2d6',p='#f88185',r='#e94d62',g='#569c8d')
+SPECIAL_SIZES = {40: ('口袋猫', 12), 180: ('抱枕猫', 18), 200: ('巨猫', 24)}
 
 
-def frame(scale, pose, step, facing, blink, breed='橘猫', gear=''):
+def available_size(p, size):
+    return type(size) is int and (60 <= size <= 150 or
+                                  size in SPECIAL_SIZES and size in p.get('sizes', ()))
+
+
+def pet_scale(p, size):
+    return (4 + (p['xp'] >= 40) + (p['xp'] >= 120)) * size / 100
+
+
+def frame(scale, pose, step, facing, blink, breed='橘猫', gear='', equipment=()):
     """Compose pixel art on a 30 x 26 grid, then nearest-neighbour upscale."""
     grid = [['.' for _ in range(30)] for _ in range(26)]
 
@@ -57,6 +68,8 @@ def frame(scale, pose, step, facing, blink, breed='橘猫', gear=''):
             stamp(8,y-10,'..kkkkkkkk','.kcoooooook','kcoowwwwoook','koowwwwwwoook',
                   'koowwwwwwoook','koowwwwwwoook','koowwwwwwoook','koowwwwwwoook',
                   'kowwkwwkwwook','kkkkkkkkkkkkk')
+        if any(equipment):
+            dress(stamp, equipment, y, step, walk or asleep or pose=='eat', asleep)
         hx = 3 if walk or asleep or pose=='eat' else 7
         hy = y-(12 if asleep else 13+step%2 if pose=='eat' else 16+step%2 if walk else 17+int(step==2))
         if pose in ('stretch','lick'):
@@ -103,12 +116,16 @@ def frame(scale, pose, step, facing, blink, breed='橘猫', gear=''):
             stamp(1,18,'wwwwwwwwwww','bbbbbbbbbbb','bb.......bb','bb.......bb','bb.......bb')
         elif gear=='猫窝':
             stamp(4,21,'gppppppppppppppppppg','.gggggggggggggggggg.')
-    palette=PALETTE.copy()
+    palette={**PALETTE, **PET_PALETTE}
     if breed=='黑猫':
         palette.update(o='#292937',b='#1d1c29',c='#444359',w='#353647',k='#141420')
     if breed=='银渐层':
         palette.update(o='#d3d9e2',b='#818ca2',c='#aab6c8',w='#fffdf9')
-    img=tk.PhotoImage(width=30,height=26)
+    # Round the edges of each pixel, not the entire scale factor. Even small
+    # changes in the shop then produce a crisp sprite at its advertised size.
+    xs=[round(x*scale) for x in range(31)]
+    ys=[round(y*scale) for y in range(27)]
+    img=tk.PhotoImage(width=xs[-1],height=ys[-1])
     for j,row in enumerate(grid):
         for i,ch in enumerate(row if facing<0 else reversed(row)):
             if ch!='.':
@@ -124,8 +141,8 @@ def frame(scale, pose, step, facing, blink, breed='橘猫', gear=''):
                         color=('#c2cbd8','#d2d9e1','#dde3ea','#e9edf0','#f4f6f7')[j-hy-5]
                     if breed in ('黑猫','奶牛猫') and not blink and pose not in ('sleep','sick','eat','love') and ch=='k' and x-hx in (3,10) and j-hy in (6,7):
                         color='#fadb6f' if breed=='黑猫' else '#75bfa0'
-                img.put(color,(i,j))
-    return img.zoom(scale)
+                img.put(color,(xs[i],ys[j],xs[i+1],ys[j+1]))
+    return img
 
 
 class DesktopPet:
@@ -164,7 +181,8 @@ class DesktopPet:
         self.hide_id=None
         self.drop=0
         self.blocked=False
-        self.size=100
+        p=app.cat.read()
+        self.size=p['pet_size'] if available_size(p, p.get('pet_size')) else 100
         self.through=False
         w.bind('<Map>',self.style)
         self.drag=None
@@ -173,7 +191,7 @@ class DesktopPet:
         self.pose='idle'
         self.until=time.monotonic()+5
         self.step=0
-        self.update(app.cat.read())
+        self.update(p)
         self.move(self.x,self.y)
         self.anchor=self.x
         self.view.bind('<ButtonPress-1>',self.press)
@@ -184,21 +202,53 @@ class DesktopPet:
         self.apply()
         self.loop()
 
+    def resize(self, size, purchase=False):
+        """Save the selection and any one-time purchase in the same cat record."""
+        p = self.app.cat.advance(date.today())
+        cost = 0
+        if not available_size(p, size):
+            if not purchase or size not in SPECIAL_SIZES:
+                return 'error', '请先在体型商店解锁这个大小'
+            if p['dead']:
+                return 'error', '请重新领养猫咪后再解锁新体型'
+            name, cost = SPECIAL_SIZES[size]
+            if p['coins'] < cost:
+                return 'error', f'还差 {cost - p["coins"]} 鱼币，做个任务再来吧'
+            p['coins'] -= cost
+            p.setdefault('sizes', []).append(size)
+        p['pet_size'] = size
+        with self.db:
+            self.app.cat.save(p)
+        self.size = size
+        if hasattr(self.app, 'runtime'):
+            self.app.runtime.opts['size'] = size
+        self.update(p)
+        self.apply()
+        if cost:
+            return 'buy', f'已解锁并使用{name}，下次切换免费'
+        return 'size', f'桌宠大小已调整为 {size}%'
+
     def update(self,p):
-        if hasattr(self,'p') and (self.p.get('breed'),self.p.get('gear'))!=(p.get('breed'),p.get('gear')):
+        look=(p.get('breed','橘猫'),p.get('gear',''),equipped(p))
+        if getattr(self,'look',None)!=look:
             self.cache.clear()
+            self.look=look
         self.p=p
-        scale=round((4+(p['xp']>=40)+(p['xp']>=120))*self.size/100)
+        scale=pet_scale(p, self.size)
         if getattr(self,'scale',None)!=scale:
+            old=getattr(self,'scale',scale)
             self.scale=scale
             self.cache.clear()
-            self.move(self.x,self.y)
+            # Keep the paws in place when growing or switching sizes.
+            self.move(self.x+round(15*(old-scale)), self.y+round(26*old)-round(26*scale))
+            self.anchor=self.x
+            self.draw('dead' if p['dead'] else 'sick' if p['sick'] else self.pose)
         if p['dead'] or p['sick']:
             self.pose='idle'
 
     def move(self,x,y):
-        self.x=max(self.rect.left,min(x,self.rect.right-30*self.scale))
-        self.y=max(self.rect.top,min(y,self.rect.bottom-26*self.scale))
+        self.x=max(self.rect.left,min(x,self.rect.right-round(30*self.scale)))
+        self.y=max(self.rect.top,min(y,self.rect.bottom-round(26*self.scale)))
         self.win.geometry(f'+{self.x}+{self.y}')
         self.position_clock()
 
@@ -226,8 +276,8 @@ class DesktopPet:
             return
         width=self.digits.winfo_reqwidth()+2
         height=self.digits.winfo_reqheight()+2
-        x=max(self.rect.left,min(self.x+15*self.scale-width//2,self.rect.right-width))
-        y=max(self.rect.top,self.y+3*self.scale-height-3)
+        x=max(self.rect.left,min(self.x+round(15*self.scale)-width//2,self.rect.right-width))
+        y=max(self.rect.top,self.y+round(3*self.scale)-height-3)
         self.badge.geometry(f'{width}x{height}+{x}+{y}')
         if self.badge.state()=='withdrawn':
             self.badge.deiconify()
@@ -293,6 +343,8 @@ class DesktopPet:
         if self.drag:
             a,b,x,y=self.drag
             if abs(e.x_root-a)+abs(e.y_root-b)>4:
+                if not self.moved:
+                    self.app.play_sound('drag')
                 self.moved=True
                 self.move(x+e.x_root-a,y+e.y_root-b)
 
@@ -323,6 +375,7 @@ class DesktopPet:
         m.delete(0,'end')
         m.add_command(label='打开 LifeOS',command=self.focus)
         m.add_command(label='猫屋与换装',command=lambda:self.open_tab(0))
+        m.add_command(label='冒险与装备',command=self.open_adventure)
         m.add_command(label='每日探索',command=lambda:self.open_tab(1))
         m.add_command(label='专注计时',command=lambda:self.open_tab(2))
         m.add_command(label='隐藏头顶计时' if self.clock_enabled else '显示头顶计时',command=self.toggle_clock)
@@ -345,6 +398,10 @@ class DesktopPet:
         self.focus()
         self.win.after(80,lambda:self.app.studio.open(index))
 
+    def open_adventure(self):
+        self.focus()
+        self.win.after(80,self.app.adventure.open)
+
     def shop(self):
         self.focus()
         self.win.after(100,self.app.shop)
@@ -358,12 +415,15 @@ class DesktopPet:
     def dock(self):
         self.move(self.x,self.rect.bottom)
         self.anchor=self.x
+        if self.roam:
+            self.app.play_sound('sleep')
         self.roam=False
         self.until=0
         self.apply()
 
     def rest(self):
         self.roam=not self.roam
+        self.app.play_sound('wake' if self.roam else 'sleep')
         self.pose='idle'
         self.anchor=self.x
         self.until=0
@@ -378,9 +438,10 @@ class DesktopPet:
             distance=min(20,self.drop**2)
             self.move(self.x,self.y+distance)
             self.drop+=1
-            if self.drop>4 or self.y>=self.rect.bottom-26*self.scale:
+            if self.drop>4 or self.y>=self.rect.bottom-round(26*self.scale):
                 self.drop=0
                 self.apply()
+                self.app.play_sound('drop')
         if now>=self.until and not self.drag:
             choices=['walk','idle','lick','yawn','stretch','peek']
             if datetime.now().hour not in range(7,22):
@@ -411,10 +472,15 @@ class DesktopPet:
                     pose='love'
         if pose=='walk':
             x=self.x+self.facing*3
-            if abs(x-self.anchor)>110 or x<0 or x>self.rect.right-30*self.scale:
+            if abs(x-self.anchor)>110 or x<0 or x>self.rect.right-round(30*self.scale):
                 self.facing*=-1
             self.move(self.x+self.facing*3,self.y)
-        key=(self.scale,pose,self.step%4,self.facing,self.step%17==13,self.p.get('breed','橘猫'),self.p.get('gear',''))
+        self.draw(pose)
+        self.step+=1
+        self.win.after(35 if self.drop else 120 if pose in ('walk','jump','eat') else 260,self.loop)
+
+    def draw(self,pose):
+        key=(self.scale,pose,self.step%4,self.facing,self.step%17==13,*self.look)
         if key not in self.cache:
             self.cache[key]=frame(*key)
         if len(self.cache)>40:
@@ -422,7 +488,5 @@ class DesktopPet:
         if getattr(self,'last_image',None) is not self.cache[key]:
             self.last_image=self.cache[key]
             self.view.config(image=self.last_image)
-        self.step+=1
-        self.win.after(35 if self.drop else 120 if pose in ('walk','jump','eat') else 260,self.loop)
 
 

@@ -4,12 +4,15 @@ if getattr(sys,'frozen',False):
     for key in ('TCL_LIBRARY','TK_LIBRARY'):
         if key in os.environ:
             os.environ[key]=os.environ[key].replace(chr(92),'/')
-import winsound
+from sound_player import SoundPlayer
 from planner import Planner,profile,about
 from desktop_pet import DesktopPet
 from kitten import Cat, SHOP
 from studio import Studio
 from desktop_pet import frame
+from adventure_art import equipped
+from adventure_ui import AdventureUI, Commissions
+from journal_ui import JournalCard
 import sqlite3
 import tkinter as tk
 from tkinter import messagebox
@@ -103,11 +106,11 @@ class App:
         self.today = self.day = date.today()
         self.pending = None
         root.title('LifeOS  ·  任务与日记')
-        root.geometry('1050x730')
+        root.geometry('1080x760')
         root.minsize(940,600)
         root.configure(bg='#e6e2cf')
         root.report_callback_exception = lambda typ, err, tb: messagebox.showerror('操作失败',str(err))
-        header = tk.Frame(root,bg=GREEN,padx=20,pady=14)
+        header = tk.Frame(root,bg=GREEN,padx=20,pady=9)
         header.pack(fill='x')
         icon = tk.Canvas(header,width=40,height=40,bg=GREEN,highlightthickness=0)
         icon.pack(side='left')
@@ -129,12 +132,14 @@ class App:
         button(footer,'猫咪档案',lambda:profile(self)).pack(side='right')
         label(footer,'单击摸头，右键照料。可从托盘或设置退出 LifeOS。',10,GREEN).pack(side='left')
         self.cat = Cat(store.db)
+        self.sounds = SoundPlayer(root)
         self.sound = button(header,'',lambda:self.care('音效'))
         self.sound.pack(side='left',padx=16)
-        root.bind_all('<ButtonPress-1>',self.click,add='+')
+        root.bind_all('<ButtonRelease-1>',self.click,add='+')
         home = panel(root,MINT)
-        home.pack(fill='x',padx=20,pady=(14,0))
-        self.picture = tk.Canvas(home,width=100,height=96,bg=MINT,highlightthickness=0)
+        home.config(pady=6)
+        home.pack(fill='x',padx=20,pady=(10,0))
+        self.picture = tk.Canvas(home,width=120,height=104,bg=MINT,highlightthickness=0)
         self.picture.pack(side='left')
         self.picture.config(cursor='hand2')
         self.picture.bind('<Button-1>',lambda e:profile(self))
@@ -157,9 +162,10 @@ class App:
         for action in ('陪玩','用药'):
             button(row,action,lambda a=action:self.care(a),PAPER).pack(side='left',padx=3)
         button(row,'商店与规则',self.shop,GOLD).pack(side='left')
+        self.adventure = AdventureUI(self)
         self.show_cat()
         main = tk.Frame(root,bg=root['bg'])
-        main.pack(fill='both',expand=True,padx=20,pady=(20,0))
+        main.pack(fill='both',expand=True,padx=20,pady=(10,0))
         main.columnconfigure(0,weight=4,uniform='cards')
         main.columnconfigure(1,weight=5,uniform='cards')
         main.rowconfigure(0,weight=1)
@@ -172,30 +178,44 @@ class App:
         self.planner.hide()
         self.heading.config(cursor='hand2')
         self.heading.bind('<Button-1>',lambda e:self.planner.hide())
-        self.progress = label(left,'',15,GREEN,True)
+        left.config(pady=8,padx=12)
+        actions = tk.Frame(left,bg=PAPER)
+        actions.pack(side='bottom',fill='x')
+        for name,action in [('＋ 新建',self.edit),('完成 / 撤销',self.toggle),('编辑',lambda:self.edit(self.selected()) if self.selected() else None),('删除',self.remove)]:
+            b = button(actions,name,action,GOLD if name.startswith('＋') else MINT)
+            b.config(padx=6)
+            b.pack(side='left',padx=2,expand=True,fill='x')
+        self.commissions = Commissions(self,left)
+        self.commissions.pack(fill='x')
+        self.progress = label(left,'',13,GREEN,True)
         self.progress.pack(anchor='w')
+        self.detail = label(left,'',10,GREEN)
+        self.detail.config(wraplength=330,justify='left')
+        self.detail.pack(side='bottom',anchor='w',pady=(0,4))
         self.list = scrollbox(left,tk.Listbox,width=1,height=4,selectbackground=MINT,
                               selectforeground=INK,activestyle='none',exportselection=False)
+        self.compact = False
+        left.bind('<Configure>', self.resize_tasks)
         self.list.bind('<Double-Button-1>',lambda e:self.toggle())
         self.list.bind('<space>',lambda e:self.toggle())
-        self.detail = label(left,'',10,GREEN)
-        self.detail.config(wraplength=300,justify='left')
-        self.detail.pack(anchor='w',pady=6)
         self.list.bind('<<ListboxSelect>>',lambda e:self.describe())
-        for name,action in [('＋ 新建',self.edit),('完成 / 撤销',self.toggle),('编辑',lambda:self.edit(self.selected()) if self.selected() else None),('删除',self.remove)]:
-            button(left,name,action,GOLD if name.startswith('＋') else MINT).pack(side='left',padx=2)
         top = tk.Frame(right,bg=PAPER)
         top.pack(fill='x')
-        label(top,'日记',15,GREEN,True).pack(side='left')
+        label(top,'我的日记',15,GREEN,True).pack(side='left')
         button(top,'返回月历',self.planner.hide,GOLD).pack(side='right',padx=4)
         button(top,'历史回看',self.history).pack(side='right')
-        self.body = scrollbox(right,tk.Text,width=1,height=4,wrap='char',undo=True,padx=12,pady=12,spacing3=5)
-        self.status = label(right,'',10,GREEN)
+        bottom = tk.Frame(right,bg=PAPER)
+        bottom.pack(side='bottom',fill='x',pady=(6,0))
+        self.status = label(bottom,'',10,GREEN)
         self.status.pack(side='left')
-        self.save_button = button(right,'保存  Ctrl+S',self.save,GOLD)
+        self.save_button = button(bottom,'保存  Ctrl+S',lambda:self.save(explicit=True),GOLD)
         self.save_button.pack(side='right')
+        self.journal = JournalCard(right,self)
+        self.journal.pack(side='bottom',fill='x')
+        self.body = scrollbox(right,tk.Text,width=1,height=4,wrap='char',undo=True,padx=12,pady=8,spacing3=5)
+        right.bind('<Configure>',self.resize_diary)
         self.body.bind('<<Modified>>',self.changed)
-        root.bind('<Control-s>',lambda e:self.save())
+        root.bind('<Control-s>',lambda e:self.save(explicit=True))
         root.protocol('WM_DELETE_WINDOW',self.close)
         self.load()
         self.pet_button = button(header,'桌宠',lambda:self.pet.toggle())
@@ -205,12 +225,11 @@ class App:
         root.after(500,self.tick)
 
     def click(self,event):
-        if self.enabled and isinstance(event.widget,(tk.Button,tk.Checkbutton,tk.Radiobutton,tk.Listbox)):
-            try:
-                winsound.PlaySound(str(Path(__file__).with_name('click.wav')),
-                    winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-            except RuntimeError:
-                pass
+        if isinstance(event.widget,(tk.Button,tk.Checkbutton,tk.Radiobutton,tk.Listbox)):
+            self.play_sound('click')
+
+    def play_sound(self, name):
+        self.sounds.play(name)
 
     def show_cat(self,msg=None):
         p = self.cat.advance(date.today())
@@ -221,22 +240,31 @@ class App:
                 self.pet.say('又完成一件事啦！')
         if hasattr(self,'studio'):
             self.studio.refresh()
+        self.adventure.refresh(p)
         self.enabled = p['sound']
+        self.sounds.enable(self.enabled)
         self.sound.config(text='音效 '+('开' if self.enabled else '关'))
         stage = int(p['xp']>=40)+int(p['xp']>=120)
         age = ('幼猫','少年猫','成年猫')[stage]
         breed=p.get('breed','橘猫')
-        self.picture.image=frame(3+int(stage>0),'dead' if p['dead'] else 'sick' if p['sick'] else 'idle',0,-1,False,breed,p.get('gear',''))
+        self.picture.image=frame(3+int(stage>0),'dead' if p['dead'] else 'sick' if p['sick'] else 'idle',0,-1,False,breed,p.get('gear',''),equipped(p))
         self.picture.delete('all')
-        self.picture.create_image(50,44,image=self.picture.image)
+        self.picture.create_image(60,52,image=self.picture.image)
         gap = (date.today()-date.fromisoformat(p['fed'])).days
         state = '今天已吃饱' if gap<=0 else f'已 {gap} 天未喂，距离世 {7-gap} 天'
         if p['sick']:
             state = '生病中 · '+state+'，请喂饱后用药'
-        self.stats.config(text=f"{p.get('name',breed)} · {age}  ♥{p.get('bond',0)}    经验 {p['xp']}    鱼币 {p['coins']}")
+        self.stats.config(text=f"{p.get('name',breed)} · {age}  ♥{p.get('bond',0)}    总经验 {p['xp']}    鱼币 {p['coins']}")
         self.health.config(text='已离世' if p['dead'] else state,fg='#983b30' if gap or p['sick'] else INK)
         self.event.config(text=p['event'].replace('小橘',p.get('name',breed)))
-        self.feedback.config(text=msg or '今日任务首次完成  +5 鱼币  +3 经验')
+        hint = '每项今日任务首次完成时，猫咪自动攻击 Boss'
+        if not p['daily']['chosen']:
+            hint = '先开海克斯卡包，今天完成任务有加成'
+        elif not p['boss']['hp']:
+            hint = '本周 Boss 已击败，任务仍有鱼币和经验奖励'
+        if p['dead']:
+            hint = '目前任务只奖励基础鱼币，重新领养后恢复冒险'
+        self.feedback.config(text=msg or hint)
         self.inventory.config(text='     '.join(f'{k} × {p[k]}' for k in SHOP))
         self.feed.config(text='重新领养' if p['dead'] else '喂饭')
 
@@ -252,6 +280,11 @@ class App:
         self.show_cat(msg)
         if '经验' in msg:
             self.pet.react('eat' if action=='喂饭' else 'jump')
+            self.play_sound('eat' if action=='喂饭' else 'play')
+        elif action in ('重新领养', '音效'):
+            self.play_sound('wake' if action=='重新领养' else 'save')
+        else:
+            self.play_sound('heal' if msg=='用药成功' else 'error')
         return msg
 
     def shop(self):
@@ -266,9 +299,15 @@ class App:
             p = self.cat.read()
             balance.config(text=f"鱼币 {p['coins']}  "+msg)
             self.show_cat(msg)
+            if item:
+                self.play_sound('buy' if msg.endswith('成功') else 'error')
         buy()
         for item,price in SHOP.items():
             button(win,f'购买 {item}   /   {price} 鱼币',lambda i=item:buy(i),GOLD).pack(fill='x',pady=3)
+        def size_shop():
+            win.destroy()
+            self.adventure.open_size()
+        button(win,'桌宠体型商店   ·   调整大小',size_shop).pack(fill='x',pady=(4,9))
         for line in ('每次购买或使用 1 件，喂饭和陪玩每天各一次。',
                      '喂饭 +5 经验，吃饱后用逗猫棒陪玩 +8 经验。',
                      '40 经验长成少年猫，120 经验长成成年猫。',
@@ -282,12 +321,13 @@ class App:
             self.body.edit_modified(False)
             if self.day>date.today():
                 return
+            self.journal.changed()
             self.status.config(text='等待保存…')
             if self.pending:
                 self.root.after_cancel(self.pending)
             self.pending = self.root.after(700,self.save)
 
-    def save(self):
+    def save(self,explicit=False):
         if self.pending:
             self.root.after_cancel(self.pending)
             self.pending = None
@@ -297,6 +337,8 @@ class App:
         self.status.config(text='尚未保存')
         if body!=self.store.note(str(self.day)):
             self.store.save(str(self.day),body)
+        if explicit:
+            self.play_sound('save')
         self.status.config(text=f'{len(body)} 字  ·  已保存')
 
     def close(self):
@@ -317,6 +359,7 @@ class App:
         self.body.insert('1.0',body)
         self.body.edit_reset()
         self.body.edit_modified(False)
+        self.journal.load(self.day,body)
         self.status.config(text=f'{len(body)} 字  ·  自动保存')
         future = self.day>date.today()
         self.save_button.config(state='disabled' if future else 'normal')
@@ -325,14 +368,40 @@ class App:
             self.status.config(text='未来日记只读，可提前安排任务')
         self.refresh()
 
+    def resize_tasks(self, event):
+        # Reserve space for personal tasks on 600px-high windows.
+        compact = event.height < 380
+        if self.compact == compact:
+            return
+        self.compact = compact
+        for b in self.commissions.buttons:
+            b.config(pady=0 if compact else 3, highlightthickness=0 if compact else 1)
+        self.list.master.pack_configure(pady=2 if compact else 10)
+        if compact:
+            self.detail.pack_forget()
+        else:
+            self.detail.pack(side='bottom', anchor='w', pady=(0,4), before=self.list.master)
+
+    def resize_diary(self, event):
+        compact = event.height < 370
+        if getattr(self, 'diary_compact', None) == compact:
+            return
+        self.diary_compact = compact
+        event.widget.config(pady=4 if compact else 14)
+        self.body.master.pack_configure(pady=2 if compact else 10)
+        self.body.config(pady=2 if compact else 8, spacing3=1 if compact else 5)
+
     def refresh(self):
+        self.commissions.refresh()
+        if hasattr(self,'studio'):
+            self.studio.refresh_tasks()
         self.rows = self.store.tasks(str(self.day))
         self.list.delete(0,'end')
         for r in self.rows:
             self.list.insert('end',('  ✓  ' if r['completed'] else '  □  ')+(r['alarm'] or '--:--')+'   '+r['title'])
             if r['completed']:
                 self.list.itemconfig('end',fg='#728574')
-        self.progress.config(text=f"每日任务    {sum(r['completed'] for r in self.rows)} / {len(self.rows)}")
+        self.progress.config(text=f"我的任务    {sum(r['completed'] for r in self.rows)} / {len(self.rows)}")
         if self.rows:
             self.list.selection_set(0)
         self.describe()
@@ -348,7 +417,22 @@ class App:
     def toggle(self):
         r = self.selected()
         if r:
-            self.show_cat(self.cat.toggle(r['id'],str(self.day),int(not r['completed'])))
+            self.complete(r, str(self.day))
+
+    def complete(self, row, day):
+        msg = self.cat.toggle(row['id'], day, int(not row['completed']))
+        self.show_cat(msg)
+        reward = self.cat.last_reward
+        if reward:
+            if not reward.victory:
+                self.play_sound('level' if reward.level_up else 'attack' if reward.damage else 'task')
+        else:
+            self.play_sound('undo' if row['completed'] else 'error' if day > str(date.today()) else 'save')
+        self.adventure.attack(reward)
+        if row['id'] < 0:
+            self.commissions.refresh()
+            self.studio.refresh_tasks()
+        else:
             self.refresh()
 
     def remove(self):
@@ -477,6 +561,7 @@ class App:
                     self.load()
                 self.today = now.date()
                 self.show_cat()
+                self.studio.refresh_tasks()
             due = self.store.due(now)
             if due:
                 self.pet.say('任务到时间啦！')
@@ -488,7 +573,7 @@ class App:
                 lines.insert('end','\n'.join(r['alarm']+'  '+r['title'] for r in due))
                 lines.config(state='disabled')
                 button(popup,'知道了',popup.destroy,GOLD).pack()
-                popup.bell()
+                self.play_sound('remind')
                 for row in due:
                     self.store.flag(row['id'],str(now.date()),'alerted',1)
         finally:

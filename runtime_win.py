@@ -13,6 +13,7 @@ import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import winreg
+from desktop_pet import SPECIAL_SIZES, available_size
 
 RUN=r'Software\Microsoft\Windows\CurrentVersion\Run'
 DEFAULTS=dict(tray=True,fullscreen=True,through=False,size=100,opacity=100)
@@ -118,6 +119,12 @@ class Runtime:
                         self.opts[k]=data[k]
             except (ValueError,OSError):
                 pass
+        # Old builds stored size on this PC. Once migrated, the cat record
+        # owns both the selected size and its unlocks, including after import.
+        p = app.cat.read()
+        if 'pet_size' not in p and 60 <= self.opts['size'] <= 150 and self.opts['size'] != 100:
+            app.pet.resize(self.opts['size'])
+        self.opts['size'] = app.pet.size
         self.icon=None
         self.ready=False
         self.dialog=None
@@ -187,10 +194,11 @@ class Runtime:
 
     def apply(self):
         pet=self.app.pet
-        pet.size=max(60,min(150,self.opts['size']))
+        p=self.app.cat.read()
+        pet.size=self.opts['size'] if available_size(p,self.opts['size']) else 100
         pet.through=self.opts['through']
         pet.win.attributes('-alpha',max(.3,min(1,self.opts['opacity']/100)))
-        pet.update(self.app.cat.read())
+        pet.update(p)
         pet.style()
 
     def hide(self,force=False):
@@ -250,10 +258,20 @@ class Runtime:
                          ('fullscreen','主屏全屏时隐藏桌宠和计时框'),('through','鼠标穿透桌宠（从本页关闭）')]:
             v=values[key]=tk.BooleanVar(value=autostart() if key=='startup' else self.opts[key])
             tk.Checkbutton(w,text=text,variable=v,bg='#faf6e8',font=('Microsoft YaHei UI',10)).pack(anchor='w')
-        for key,text,low,high in [('size','桌宠大小 %',60,150),('opacity','不透明度 %',30,100)]:
-            v=values[key]=tk.IntVar(value=self.opts[key])
-            tk.Scale(w,label=text,bg='#faf6e8',highlightthickness=0,variable=v,from_=low,to=high,
-                     resolution=10,orient='horizontal').pack(fill='x')
+        row=tk.Frame(w,bg='#faf6e8')
+        row.pack(fill='x',pady=(6,2))
+        tk.Label(row,text='桌宠大小 %',bg='#faf6e8').pack(side='left')
+        p=self.app.cat.read()
+        self.opts['size']=self.app.pet.size
+        sizes=set(range(60,151,10)) | {self.opts['size']}
+        sizes.update(k for k in SPECIAL_SIZES if available_size(p,k))
+        values['size']=tk.IntVar(value=self.opts['size'])
+        ttk.Combobox(row,values=sorted(sizes),textvariable=values['size'],
+                     state='readonly',width=6).pack(side='left',padx=6)
+        tk.Label(row,text='更多体型可在「冒险与装备」中预览',bg='#faf6e8',fg='#315f50').pack(side='left')
+        values['opacity']=tk.IntVar(value=self.opts['opacity'])
+        tk.Scale(w,label='不透明度 %',bg='#faf6e8',highlightthickness=0,
+                 variable=values['opacity'],from_=30,to=100,resolution=10,orient='horizontal').pack(fill='x')
         title('数据迁移与本地备份')
         tk.Label(w,bg='#faf6e8',justify='left',text='迁移时在旧电脑导出，在新电脑导入。保留 7 个使用日备份。\n备份含明文日记，请妥善保管。恢复后需重新打开程序。').pack(anchor='w')
         row=tk.Frame(w,bg='#faf6e8')
@@ -264,8 +282,12 @@ class Runtime:
             set_startup(values['startup'].get())
             opts={k:values[k].get() for k in DEFAULTS}
             tmp=self.path.with_suffix('.tmp')
-            tmp.write_text(json.dumps(opts),encoding='utf8')
+            tmp.write_text(json.dumps({k:v for k,v in opts.items() if k!='size'}),encoding='utf8')
             tmp.replace(self.path)
+            if opts['size'] != self.app.pet.size:
+                sound, msg = self.app.pet.resize(opts['size'])
+                self.app.play_sound(sound)
+                self.app.show_cat(msg)
             self.opts=opts
             self.apply()
             w.destroy()
